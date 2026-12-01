@@ -31,6 +31,35 @@
   let message = "Здравствуйте! Пишу с сайта «" + brand.trim() + "».";
   const bubble = document.querySelector("[data-s-bubble]");
   const setMessage = (t) => { message = t; if (bubble) bubble.textContent = t; };
+  const copyMessage = (text) => {
+    let copied = false;
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.cssText = "position:fixed;top:0;left:-9999px;opacity:0";
+      document.body.appendChild(ta);
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+      copied = document.execCommand("copy");
+      ta.remove();
+    } catch (_) {}
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).catch(() => {});
+      copied = true;
+    }
+    return copied;
+  };
+  const showNote = (note, ok) => {
+    if (!note) return;
+    note.textContent = ok
+      ? "Текст скопирован. Вставьте его в открывшийся чат."
+      : "Не удалось скопировать. Выделите текст и скопируйте вручную.";
+    note.hidden = false;
+    clearTimeout(showNote.timer);
+    showNote.timer = setTimeout(() => { note.hidden = true; }, 5000);
+  };
+
   const isSlot = (s) => !s || /\{\{/.test(s);
   const digits = (s) => String(s).replace(/\D/g, "");
   document.addEventListener("click", async (e) => {
@@ -41,16 +70,18 @@
       const n = body.dataset.wa; const url = (isSlot(n) ? "https://wa.me/" : "https://wa.me/" + digits(n)) + "?text=" + encodeURIComponent(message);
       window.open(url, "_blank", "noopener"); return;
     }
-    // Telegram и MAX не принимают готовый текст по ссылке: копируем его и открываем чат
-    try { await navigator.clipboard.writeText(message); } catch (_) {}
+    // MAX и Telegram не принимают готовый текст по ссылке.
+    // Сначала открываем чат, чтобы браузер не заблокировал окно,
+    // затем копируем текст для вставки.
     const note = a.closest("form, .s-contacts")?.parentElement?.querySelector("[data-s-copied]") || document.querySelector("[data-s-copied]");
-    if (note) { note.hidden = false; setTimeout(() => (note.hidden = true), 4000); }
     if (kind === "max") {
       window.open(body.dataset.max || "https://max.ru/", "_blank", "noopener");
+      showNote(note, copyMessage(message));
       return;
     }
     const tg = body.dataset.tg; const user = isSlot(tg) ? "" : String(tg).replace(/^@|https?:\/\/t\.me\//g, "");
     window.open("https://t.me/" + user, "_blank", "noopener");
+    showNote(note, copyMessage(message));
   });
 
   // неразрывные пробелы: сумма не рвётся переносом
@@ -60,6 +91,8 @@
   const booking = document.querySelector("[data-s-booking]");
   if (booking) {
     const daysBox = booking.querySelector("[data-s-days]"), timesBox = booking.querySelector("[data-s-times]");
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem("astreya-booking") || "null"); } catch (_) {}
     const closed = (booking.dataset.closed || "").split(",").filter(Boolean).map(Number);
     const slots = (booking.dataset.slots || "").split(",").filter(Boolean);
     const wd = ["вс", "пн", "вт", "ср", "чт", "пт", "сб"], mon = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
@@ -88,10 +121,30 @@
       const s = booking.querySelector("input[name=svc]:checked"), d = daysBox.querySelector("input:checked"), t = timesBox.querySelector("input:checked");
       const price = s && s.dataset.price ? " (" + (s.dataset.from ? "от " : "") + rub(+s.dataset.price) + ")" : "";
       setMessage(booking.dataset.message.replace("{услуга}", s ? s.dataset.name + price : "").replace("{день}", d ? d.dataset.full : "").replace("{время}", t ? t.value : "время уточню"));
+      try {
+        localStorage.setItem("astreya-booking", JSON.stringify({
+          svc: s ? s.value : "",
+          day: d ? d.value : "",
+          time: t ? t.value : ""
+        }));
+      } catch (_) {}
     };
     daysBox.addEventListener("change", () => { drawTimes(); update(); });
     booking.addEventListener("change", update);
+
+    if (saved && saved.svc) {
+      const r = [...booking.querySelectorAll('input[name="svc"]')].find((x) => x.value === saved.svc);
+      if (r) r.checked = true;
+    }
+    if (saved && saved.day) {
+      const r = [...daysBox.querySelectorAll("input")].find((x) => x.value === saved.day);
+      if (r) r.checked = true;
+    }
     drawTimes();
+    if (saved && saved.time) {
+      const r = [...timesBox.querySelectorAll("input")].find((x) => x.value === saved.time && !x.disabled);
+      if (r) r.checked = true;
+    }
     // на сегодня окна закончились – сразу выбираем следующий день
     if (!timesBox.querySelector("input:not([disabled])")) { const next = daysBox.querySelectorAll("input")[1]; if (next) { next.checked = true; drawTimes(); } }
     update();
